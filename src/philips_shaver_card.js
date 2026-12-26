@@ -6,6 +6,7 @@
 import { LitElement, html, css, unsafeCSS, svg } from 'lit';
 import styles from 'bundle-text:./philips_shaver_card.css';
 import { t } from './translations.js';
+import { DEVICE_VIEW, deviceDrawing } from './device.js';
 
 export { CARD_VERSION } from "./version.js";
 
@@ -13,33 +14,21 @@ export { CARD_VERSION } from "./version.js";
 const TRANSLATION_KEY_MAP = {
   battery: "battery",
   activity: "activity",
-  device_state: "device_state",
   shaving_time: "shaving_time",
+  last_shave: "last_shave",
   head_remaining: "head_remaining",
-  motor_rpm: "motor_rpm",
-  motor_current: "motor_current",
-  motor_current_max: "motor_current_max",
   pressure: "pressure",
   pressure_state: "pressure_state",
   days_last_used: "days_last_used",
-  cleaning_cycles: "cleaning_cycles",
-  total_age: "total_age",
-  amount_of_charges: "amount_of_charges",
-  amount_of_operational_turns: "amount_of_operational_turns",
-  model_number: "model_number",
-  firmware: "firmware",
-  rssi: "rssi",
-  last_seen: "last_seen",
   handle_load_type: "handle_load_type",
   motion_type: "motion_type",
   cleaning_progress: "cleaning_progress",
   cleaning_cycles_remaining: "cleaning_cycles_remaining",
-  charging: "is_charging",
-  travel_lock: "travel_lock",
+  charging_status: "charging_status",
+  remaining_shaves: "remaining_shaves",
   esp_bridge_alive: "esp_bridge_alive",
   shaver_ble_connected: "shaver_ble_connected",
   shaving_mode: "shaving_mode",
-  lightring_brightness: "lightring_brightness",
   speed: "speed",
   speed_verdict: "speed_verdict",
   notification_motor_blocked: "notification_motor_blocked",
@@ -50,139 +39,87 @@ const TRANSLATION_KEY_MAP = {
 };
 
 const NOTIFICATIONS = [
-  { key: "notification_motor_blocked", icon: "engine_off" },
-  { key: "notification_clean_reminder", icon: "spray" },
-  { key: "notification_head_replacement", icon: "razor" },
-  { key: "notification_battery_overheated", icon: "thermometer" },
-  { key: "notification_unplug_required", icon: "plug_off" },
+  { key: "notification_motor_blocked", icon: "alert", tone: "bad" },
+  { key: "notification_battery_overheated", icon: "alert", tone: "bad" },
+  { key: "notification_clean_reminder", icon: "droplet", tone: "warn" },
+  { key: "notification_head_replacement", icon: "razor", tone: "warn" },
+  { key: "notification_unplug_required", icon: "alert", tone: "warn" },
 ];
 
 // ---------- Editor labels: config field → translation key ----------
 const CONFIG_LABEL_KEYS = {
   title: "config_title",
   show_model: "config_show_model",
+  compact: "config_compact",
 };
 
-// ---------- Gauge constants ----------
-const GAUGE = {
-  CX: 140, CY: 142, R: 108, STROKE: 22,
-  PRESSURE_MAX: 6000,
-  ZONE_BASE: 500 / 6000,
-  ZONE_LOW: 1500 / 6000,
-  ZONE_HIGH: 4000 / 6000,
-  SPEED_MAX: 300,
-  SPEED_ZONE_OPTIMAL: 150 / 300,
-};
-const GAUGE_W = 280;
+// ---------- Gauge ----------
+// Limits of the shaver's modes when the integration does not report them.
+const PRESSURE_LIMITS = { base: 500, low: 1500, high: 4000 };
+const SPEED_LIMIT = 150;
+// How far the scale goes beyond the upper limit. Readings above it stay at the end.
+const PRESSURE_SCALE = 1.5;
+const SPEED_SCALE = 1.4;
 
-// ---------- SVG arc helpers (semicircle, CW in SVG) ----------
-function fracToXY(frac, r = GAUGE.R) {
-  const deg = 180 + 180 * frac;
+// Attachments without pressure or motion coaching: only the time is shown.
+const OTHER_ATTACHMENTS = new Set([
+  "trimmer", "styler", "brush", "precision_trimmer", "beardstyler",
+  "precision_trimmer_or_beardstyler", "no_load",
+]);
+
+// The course of the last shave: state → color and, where listed, its share.
+const COURSE = {
+  optimal: { tone: "good", label: "pressure_optimal", speedLabel: "course_speed_optimal" },
+  too_high: { tone: "bad", label: "pressure_too_high" },
+  too_fast: { tone: "warn", label: "speed_too_fast" },
+  too_low: { tone: "active", label: "pressure_too_low" },
+};
+
+// Cleanings left in the cartridge from which the card points it out.
+const CARTRIDGE_LOW = 3;
+
+function pointOn(cx, cy, r, deg) {
   const rad = (deg * Math.PI) / 180;
-  return { x: GAUGE.CX + r * Math.cos(rad), y: GAUGE.CY + r * Math.sin(rad) };
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
 }
 
-function describeArc(f1, f2, r = GAUGE.R) {
-  const range = 180;
-  const spanDeg = (f2 - f1) * range;
-  let ef1 = f1, ef2 = f2;
-  if (f2 - f1 >= 0.999) { ef1 = 0.001; ef2 = 0.999; }
-  const p1 = fracToXY(ef1, r), p2 = fracToXY(ef2, r);
-  const large = spanDeg > 180 ? 1 : 0;
-  return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${large} 1 ${p2.x} ${p2.y}`;
-}
-
-// ---------- Mini ring arc helper (270° arc, gap at bottom, CW in SVG) ----------
-const RING = { CX: 18, CY: 18, R: 14, SW: 3, START: 135, END: 405 };
-
-function ringArc(frac) {
-  const f = Math.max(0, Math.min(1, frac));
-  const range = RING.END - RING.START;
-  const startRad = (RING.START * Math.PI) / 180;
-  const endRad = ((RING.START + range * f) * Math.PI) / 180;
-  const x1 = RING.CX + RING.R * Math.cos(startRad);
-  const y1 = RING.CY + RING.R * Math.sin(startRad);
-  const x2 = RING.CX + RING.R * Math.cos(endRad);
-  const y2 = RING.CY + RING.R * Math.sin(endRad);
-  const large = (range * f > 180) ? 1 : 0;
-  return `M ${x1} ${y1} A ${RING.R} ${RING.R} 0 ${large} 1 ${x2} ${y2}`;
-}
-
-function ringBgArc() {
-  return ringArc(1);
+function arcPath(cx, cy, r, from, to) {
+  const p1 = pointOn(cx, cy, r, from);
+  const p2 = pointOn(cx, cy, r, to);
+  return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${p2.x} ${p2.y}`;
 }
 
 // ---------- Formatting helpers ----------
-function formatAge(s) {
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  return `${d}d ${h}h`;
+export function formatTime(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function formatSession(s) {
-  return `${Math.floor(s / 60)}m ${s % 60}s`;
-}
-
-const DISABLED_COLOR = "var(--disabled-text-color, #9e9e9e)";
-
-function batteryColor(pct) {
-  if (pct <= 0) return DISABLED_COLOR;
-  if (pct > 50) return "#4caf50";
-  if (pct > 20) return "#ff9800";
-  return "#f44336";
-}
-
-function headColor(pct) {
-  if (pct <= 0) return DISABLED_COLOR;
-  if (pct > 30) return "#3f51b5";
-  if (pct > 15) return "#ff9800";
-  return "#f44336";
-}
-
-function cleaningColor(remaining) {
-  if (remaining <= 0) return DISABLED_COLOR;
-  if (remaining > 15) return "#00bcd4";
-  if (remaining > 5) return "#ff9800";
-  return "#f44336";
+// Above `ok` all is well, above `low` it is time to think of it.
+function level(value, ok, low) {
+  if (value > ok) return "ok";
+  return value > low ? "warn" : "bad";
 }
 
 // ---------- SVG Icon paths ----------
 const ICONS = {
-  speed: 'M12 16a3 3 0 0 1-2.12-.88L4.93 10.2a8 8 0 1 1 14.14 0l-4.95 4.95A3 3 0 0 1 12 16zm0-12a6 6 0 0 0-4.24 10.24L12 18.49l4.24-4.25A6 6 0 0 0 12 4z',
-  current: 'M7 2v11h3v9l7-12h-4l4-8z',
-  clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
-  calendar: 'M19 3h-1V1h-2v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V8h14z',
-  clean: 'M16 11h-1V3a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v8H8a5 5 0 0 0-5 5v5a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-5a5 5 0 0 0-5-5z',
-  counter: 'M4 4h16v16H4V4zm2 2v12h12V6H6zm3 3h2v2H9V9zm0 4h6v2H9v-2zm4-4h2v2h-2V9z',
-  signal: 'M12 6c3.33 0 6 2.67 6 6h2c0-4.42-3.58-8-8-8S4 7.58 4 12h2c0-3.33 2.67-6 6-6zm0 4c1.1 0 2 .9 2 2h2a4 4 0 0 0-8 0h2c0-1.1.9-2 2-2zm-1 4h2v2h-2z',
-  firmware: 'M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6z',
-  lock: 'M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM9 8V6a3 3 0 0 1 6 0v2H9z',
-  charge: 'M15.67 4H14V2h-4v2H8.33A1.33 1.33 0 0 0 7 5.33v15.34C7 21.4 7.6 22 8.33 22h7.34c.74 0 1.33-.6 1.33-1.33V5.33C17 4.6 16.4 4 15.67 4zM11 20v-5.5H9L13 7v5.5h2L11 20z',
-  bluetooth: 'M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z',
-  lan_connect: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
-  lan_disconnect: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM17 7h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+  battery: 'M15.67 4H14V2h-4v2H8.33A1.33 1.33 0 0 0 7 5.33v15.34C7 21.4 7.6 22 8.33 22h7.34c.74 0 1.33-.6 1.33-1.33V5.33C17 4.6 16.4 4 15.67 4z',
+  battery_charging: 'M15.67 4H14V2h-4v2H8.33A1.33 1.33 0 0 0 7 5.33v15.34C7 21.4 7.6 22 8.33 22h7.34c.74 0 1.33-.6 1.33-1.33V5.33C17 4.6 16.4 4 15.67 4zM11 20v-5.5H9L13 7v5.5h2z',
   razor: 'M20 8C19.45 8 19 7.55 19 7C19 6.45 19.45 6 20 6V5H4V6C4.55 6 5 6.45 5 7C5 7.55 4.55 8 4 8H2V15H4C4.55 15 5 15.45 5 16C5 16.55 4.55 17 4 17V18H20V17C19.45 17 19 16.55 19 16C19 15.45 19.45 15 20 15H22V8H20M20 12H19V13H17V12H13.41C13.2 12.58 12.65 13 12 13S10.8 12.58 10.59 12H7V13H5V12H4V11H5V10H7V11H10.59C10.8 10.42 11.35 10 12 10S13.2 10.42 13.41 11H17V10H19V11H20V12Z',
-  droplet: 'M12 2c0 0-6 7.34-6 11a6 6 0 0 0 12 0c0-3.66-6-11-6-11zm0 15a3 3 0 0 1-3-3c0-.55.45-1 1-1s1 .45 1 1a1 1 0 0 0 1 1c.55 0 1 .45 1 1s-.45 1-1 1z',
-  motor: 'M13 2.05v3.03c3.39.49 6 3.39 6 6.92 0 .9-.18 1.75-.48 2.54l2.6 1.53c.56-1.24.88-2.62.88-4.07 0-5.18-3.95-9.45-9-9.95zM12 19c-3.87 0-7-3.13-7-7 0-3.53 2.61-6.43 6-6.92V2.05c-5.06.5-9 4.76-9 9.95 0 5.52 4.47 10 9.99 10 3.31 0 6.24-1.61 8.06-4.09l-2.6-1.53A6.95 6.95 0 0 1 12 19z',
-  charges: 'M15.67 4H14V2h-4v2H8.33A1.33 1.33 0 0 0 7 5.33v15.34C7 21.4 7.6 22 8.33 22h7.34c.74 0 1.33-.6 1.33-1.33V5.33C17 4.6 16.4 4 15.67 4z',
+  droplet: 'M12 2S6 9.3 6 13.5a6 6 0 0 0 12 0C18 9.3 12 2 12 2z',
+  tune: 'M3 17v2h6v-2zM3 5v2h10V5zm10 16v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zm14 4v-2H11v2zm-6-4h2V7h4V5h-4V3h-2z',
+  lock: 'M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM9 8V6a3 3 0 0 1 6 0v2H9z',
   alert: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
   close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
-  engine_off: 'M11 8h2v4.17l2 2V8h4v6.17l1.78 1.78c.14-.62.22-1.27.22-1.95 0-4.42-3.58-8-8-8-1.57 0-3.03.47-4.25 1.26L11 9.43V8zM2.81 2.81L1.39 4.22 5.17 8H3v8h4v4h6v-4h.17l4.61 4.61 1.41-1.41L2.81 2.81zM11 18H9v-4H7v-4h.17l3.83 3.83V18z',
-  spray: 'M12 2L8 6v2h8V6l-4-4zm-2 5V6.5l2-2 2 2V7h-4zm-3 4h10v9H7v-9zm2 2v5h6v-5H9z',
-  thermometer: 'M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4zm-4-8c0-.55.45-1 1-1s1 .45 1 1v3h-2V5z',
-  plug_off: 'M12 2c-1.1 0-2 .9-2 2v2H8v5c0 2.21 1.79 4 4 4s4-1.79 4-4V6h-2V4c0-1.1-.9-2-2-2zm0 14c-4 0-6 2-6 4v1h12v-1c0-2-2-4-6-4z',
-};
-
-const PRESSURE_COLORS = {
-  no_contact: "var(--disabled-text-color, #9e9e9e)",
-  too_low: "#42a5f5",
-  optimal: "#4caf50",
-  too_high: "#f44336",
-};
-const SPEED_COLORS = {
-  none: "var(--disabled-text-color, #9e9e9e)",
-  optimal: "#4caf50",
-  too_fast: "#ff9800",
+  check: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5-4.5-4.5 1.41-1.41L10 13.67l7.09-7.09L18.5 8z',
+  circle_motion: 'M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z',
+  stroke_motion: 'M7 8 3 12l4 4v-3h10v3l4-4-4-4v3H7z',
+  hand: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8 11h8v2H8z',
+  bluetooth: 'M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z',
+  lan_connect: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+  bolt: 'M13 2 3 14h9l-1 8 10-12h-9z',
+  shaver: 'M7.5 1h9A4.5 4.5 0 0 1 21 5.5a5.5 5.5 0 0 1-5.5 5.5h-7A5.5 5.5 0 0 1 3 5.5 4.5 4.5 0 0 1 7.5 1zM7.8 3.4a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM16.2 3.4a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM12 5.6a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM8.5 12.5h7l-.6 8a2.5 2.5 0 0 1-2.5 2.5h-.8a2.5 2.5 0 0 1-2.5-2.5z',
+  oneblade: 'M6 2h12v2h-1.5l-1 3.5h-7L7.5 4H6zM9.3 8.5h5.4l1 5.5-1 7a2 2 0 0 1-2 1.7h-1.4a2 2 0 0 1-2-1.7l-1-7z',
 };
 
 // ==========================================================
@@ -209,8 +146,15 @@ export class PhilipsShaverCard extends LitElement {
 
     // Timer management
     const activity = this._stateVal("activity", "off");
-    if (activity === "shaving" && !this._timer) this._startTimer();
-    else if (activity !== "shaving" && this._timer) this._stopTimer();
+    if (activity === "shaving") {
+      this._startTimer();
+      // Between two reports the card counts on by itself.
+      const reported = this._numState("shaving_time", 0);
+      if (reported !== this._reported) this._elapsed = reported;
+      this._reported = reported;
+    } else {
+      this._stopTimer();
+    }
 
     this.requestUpdate();
   }
@@ -240,7 +184,14 @@ export class PhilipsShaverCard extends LitElement {
   }
 
   getCardSize() {
-    return 6;
+    if (!this._hass || !this._entities) return 4;
+    const mode = this._view().mode;
+    if (["shaving", "charging", "cleaning"].includes(mode)) return 7;
+    return mode === "connecting" || this.config.compact ? 4 : 9;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
   }
 
   // ---------- Entity discovery ----------
@@ -268,6 +219,8 @@ export class PhilipsShaverCard extends LitElement {
 
       const tKey = entity.translation_key;
       if (tKey && TRANSLATION_KEY_MAP[tKey]) {
+        // The mode is read from the select: its attributes carry the limits.
+        if (tKey === "shaving_mode" && !entityId.startsWith("select.")) continue;
         found[TRANSLATION_KEY_MAP[tKey]] = entity.entity_id;
       }
 
@@ -302,7 +255,7 @@ export class PhilipsShaverCard extends LitElement {
   // ---------- Timer ----------
   _startTimer() {
     if (this._timer) return;
-    this._elapsed = this._numState("shaving_time", 0);
+    this._elapsed = this._reported = this._numState("shaving_time", 0);
     this._timer = setInterval(() => {
       this._elapsed++;
       this.requestUpdate();
@@ -313,6 +266,7 @@ export class PhilipsShaverCard extends LitElement {
     if (this._timer) {
       clearInterval(this._timer);
       this._timer = null;
+      this._elapsed = null;
     }
   }
 
@@ -334,9 +288,76 @@ export class PhilipsShaverCard extends LitElement {
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
-  // ---------- SVG icon helper ----------
-  _svgIcon(name) {
-    return svg`<path d="${ICONS[name] || ''}"/>`;
+  // ---------- Helpers ----------
+  get _isOneBlade() {
+    return !!this._entities?.speed;
+  }
+
+  _path(name) {
+    return html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${ICONS[name]}"/></svg>`;
+  }
+
+  // An icon filled up to the given percentage; top and bottom are the drawing's edges.
+  _levelIcon(name, pct, top, bottom) {
+    const y = bottom - ((bottom - top) * Math.max(0, Math.min(100, pct))) / 100;
+    return html`
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <defs>${svg`<clipPath id="level-${name}"><rect x="0" y="${y}" width="24" height="24"/></clipPath>`}</defs>
+        <path class="level-rest" fill-rule="evenodd" d="${ICONS[name]}"/>
+        <path fill-rule="evenodd" d="${ICONS[name]}" clip-path="url(#level-${name})"/>
+      </svg>`;
+  }
+
+  _number(value, digits = 0) {
+    const lang = this._hass?.locale?.language || this._hass?.language || "en";
+    return new Intl.NumberFormat(lang, { maximumFractionDigits: digits }).format(value);
+  }
+
+  _percent(value) {
+    return value === null ? "\u2013" : `${Math.round(value)} %`;
+  }
+
+  // The number of cleanings left. Never rounded up: 1.8 is not 2 cleanings.
+  _cleanings(value) {
+    return value < 10 ? this._number(Math.floor(value * 10) / 10, 1) : this._number(Math.floor(value));
+  }
+
+  // Attributes of an entity, also while its state is unknown.
+  _attr(key, name, fallback) {
+    const value = Number(this._entity(key)?.attributes?.[name]);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  }
+
+  // ---------- State ----------
+  // What the card shows, worked out once per render.
+  _view() {
+    const activity = this._stateVal("activity", "off");
+    const battery = this._numState("battery", null);
+    if (activity === "initializing") {
+      // The shaver reconnects many times a day: keep the last values in place.
+      return { mode: battery === null ? "connecting" : "idle", state: "state_connecting" };
+    }
+    if (activity === "charging") {
+      const full = this._stateVal("charging_status") === "full_charge";
+      return { mode: "charging", state: full ? "state_full" : "state_charging", tone: "good", full };
+    }
+    if (activity === "cleaning") return { mode: "cleaning", state: "state_cleaning", tone: "active" };
+    if (activity === "locked") return { mode: "locked", state: "state_locked" };
+    if (activity === "shaving") {
+      const load = this._stateVal("handle_load_type");
+      const attachment = OTHER_ATTACHMENTS.has(load) ? load : null;
+      // An attachment the shaver cannot name comes without pressure readings.
+      const unnamed = load === "undefined" && !this._numState("pressure", 0);
+      let coach = null;
+      if (this._isOneBlade) coach = "speed";
+      else if (this._entities?.pressure_state && !attachment && !unnamed) coach = "pressure";
+      const verdict = coach && this._stateVal(coach === "speed" ? "speed_verdict" : "pressure_state");
+      const view = { mode: "shaving", state: "state_shaving", tone: "active", attachment, coach, verdict };
+      if (verdict === "too_high") Object.assign(view, { state: "pressure_too_high", tone: "bad" });
+      if (verdict === "too_fast") Object.assign(view, { state: "speed_too_fast", tone: "warn" });
+      return view;
+    }
+    return { mode: "idle", state: "state_standby" };
   }
 
   // ---------- Main render ----------
@@ -353,24 +374,24 @@ export class PhilipsShaverCard extends LitElement {
       }
     }
 
-    const activity = this._stateVal("activity", "off");
-
+    const view = this._view();
     return html`
       <ha-card>
-        ${this._renderHeader()}
-        ${this._renderNotifications()}
-        ${this._renderChips()}
-        <div class="visual-area">
-          ${this._renderGauge(activity)}
-        </div>
-        <div class="divider"></div>
-        ${this._renderStats(activity)}
+        ${this._renderHeader(view)}
+        ${view.mode === "connecting" ? this._renderConnecting() : html`
+          ${this._renderChips(view)}
+          ${this._renderHints(view)}
+          ${this._showsDevice(view) ? html`${this._renderDevice(view)}${this._renderLastShave()}` : ''}
+          ${view.mode === "shaving" ? this._renderShaving(view) : ''}
+          ${view.mode === "charging" ? this._renderCharging(view) : ''}
+          ${view.mode === "cleaning" ? this._renderCleaning() : ''}
+        `}
       </ha-card>
     `;
   }
 
   // ---------- Header ----------
-  _renderHeader() {
+  _renderHeader(view) {
     const device = this._hass.devices?.[this.config.device_id];
     const model = device?.model || "";
     // Default the header to the device's name (HA user-rename wins, then the
@@ -381,64 +402,264 @@ export class PhilipsShaverCard extends LitElement {
       device?.name_by_user ||
       device?.name ||
       this._t("default_title");
-    const showModel = this.config.show_model !== false;
+    // "OneBlade QP4530" already says "Philips QP4530".
+    const showModel = this.config.show_model !== false && model &&
+      !name.toLowerCase().includes(model.split(" ").pop().toLowerCase());
 
-    const espEntity = this._entity("esp_bridge_alive");
-    const espConnected = espEntity ? espEntity.state === "on" : false;
-    const bleEntity = this._entity("shaver_ble_connected");
-    const bleConnected = bleEntity ? bleEntity.state === "on" : false;
-
+    const openActivity = () => this._fireMoreInfo(this._entities?.activity);
     return html`
       <div class="card-header">
-        <div class="header-title" @click="${() => this._fireMoreInfo(this._entities?.activity)}">
-          <h2>${name}</h2>
-          ${showModel && model ? html`<span class="header-sub">${model}</span>` : ''}
+        <div class="header-main">
+          <span class="header-icon ${view.tone || ''}">
+            ${this._path(this._isOneBlade ? "oneblade" : "shaver")}
+            ${this._renderBadge("shaver_ble_connected", "bluetooth", "link")}
+            ${this._renderBadge("esp_bridge_alive", "lan_connect", "bridge")}
+          </span>
+          <button type="button" class="header-text" @click="${openActivity}">
+            <span class="header-name">${name}${showModel ? html` <span class="header-model">${model}</span>` : ''}</span>
+            <span class="header-state">${this._t(view.state)}</span>
+          </button>
         </div>
-        <div class="header-icons">
-          <svg class="conn-icon ${bleConnected ? '' : 'disconnected'}"
-               viewBox="0 0 24 24"
-               @click="${() => this._fireMoreInfo(this._entities?.shaver_ble_connected)}">
-            <path d="${ICONS.bluetooth}"/>
+        <button type="button" class="icon-btn" aria-label="${this._t("open_device")}"
+                @click="${() => this._navigateToDevice()}">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/>
           </svg>
-          ${espEntity ? html`
-          <svg class="conn-icon ${espConnected ? '' : 'disconnected'}"
-               viewBox="0 0 24 24"
-               @click="${() => this._fireMoreInfo(this._entities?.esp_bridge_alive)}">
-            <path d="${espConnected ? ICONS.lan_connect : ICONS.lan_disconnect}"/>
-          </svg>` : ''}
-          <svg class="more-info-btn" viewBox="0 0 24 24" fill="currentColor" stroke="none"
-               @click="${() => this._navigateToDevice()}">
-            <circle cx="12" cy="5" r="1.5"/>
-            <circle cx="12" cy="12" r="1.5"/>
-            <circle cx="12" cy="19" r="1.5"/>
-          </svg>
-        </div>
+        </button>
       </div>
     `;
   }
 
-  // ---------- Notification banner ----------
-  _renderNotifications() {
+  // The link to the shaver at the top of the icon, the ESP32 bridge below it.
+  _renderBadge(key, icon, label) {
+    const entity = this._entity(key);
+    if (!entity) return '';
+    const on = entity.state === "on";
+    const text = this._t(`${label}_${on ? "connected" : "disconnected"}`);
+    return html`
+      <button type="button" class="badge ${label} ${on ? '' : 'off'}" title="${text}" aria-label="${text}"
+              @click="${() => this._fireMoreInfo(this._entities[key])}">
+        ${this._path(icon)}
+      </button>`;
+  }
+
+  // ---------- Chips ----------
+  _renderChips(view) {
+    const battery = this._numState("battery", null);
+    const head = this._numState("head_remaining", null);
+    const cleanings = this._entities?.cleaning_cycles_remaining
+      ? this._numState("cleaning_cycles_remaining", null) : undefined;
+    const mode = this._stateVal("shaving_mode");
+    const batteryLevel = battery === null ? "off" : level(battery, 50, 20);
+    const headLevel = head === null ? "off" : level(head, 30, 15);
+
+    const chips = [
+      {
+        key: "battery", label: "chip_battery", value: this._percent(battery),
+        tone: view.mode === "charging" || batteryLevel === "ok" ? "good" : batteryLevel,
+        alert: batteryLevel === "bad" && view.mode !== "charging",
+        icon: view.mode === "charging" ? this._path("battery_charging") : this._levelIcon("battery", battery ?? 0, 2, 22),
+      },
+      {
+        key: "head_remaining", label: this._isOneBlade ? "chip_blade" : "chip_head", value: this._percent(head),
+        tone: headLevel === "ok" ? "active" : headLevel, alert: headLevel === "bad",
+        icon: this._levelIcon("razor", head ?? 0, 5, 18),
+      },
+    ];
+    // While shaving the mode matters, not the cartridge.
+    if (view.mode === "shaving" && mode) {
+      chips.push({
+        key: "shaving_mode", label: "chip_mode", value: this._t(`mode_${mode}`),
+        tone: "active", icon: this._path("tune"),
+      });
+    } else if (cleanings !== undefined) {
+      const cleaningLevel = cleanings === null ? "off" : level(cleanings, 15, 5);
+      chips.push({
+        key: "cleaning_cycles_remaining", label: "chip_clean",
+        value: cleanings === null ? "\u2013" : this._cleanings(cleanings),
+        tone: cleaningLevel === "ok" ? "active" : cleaningLevel, alert: cleaningLevel === "bad",
+        icon: this._path("droplet"),
+      });
+    }
+
+    return html`
+      <div class="chips-row">
+        ${chips.map((c) => html`
+          <button type="button" class="chip ${c.alert ? 'alert' : ''}"
+                  @click="${() => this._fireMoreInfo(this._entities?.[c.key])}">
+            <span class="chip-icon ${c.tone}">${c.icon}</span>
+            <span class="chip-text">
+              <span class="chip-label">${this._t(c.label)}</span>
+              <span class="chip-value">${c.value}</span>
+            </span>
+          </button>
+        `)}
+      </div>
+    `;
+  }
+
+  // ---------- Hints: what the shaver reports, or that it is ready ----------
+  _renderHints(view) {
     const active = NOTIFICATIONS.filter(n =>
       this._stateVal(n.key) === "on" && !this._dismissed?.has(n.key)
     );
-    if (active.length === 0) return '';
+    const rows = active.map((n) => ({
+      icon: n.icon, tone: n.tone, title: this._t("notif_" + n.key), entity: n.key,
+      dismiss: () => this._clearNotification(n.key),
+    }));
 
+    if (view.mode === "locked") {
+      rows.unshift({ icon: "lock", title: this._t("locked_title"), sub: this._t("locked_sub"), entity: "activity" });
+    }
+    if (view.mode === "idle") {
+      const cleanings = this._numState("cleaning_cycles_remaining", null);
+      if (cleanings !== null && cleanings < CARTRIDGE_LOW) {
+        rows.push({
+          icon: "droplet", tone: "warn", title: this._t("cartridge_low"), entity: "cleaning_cycles_remaining",
+          sub: this._t("cartridge_left").replace("{n}", this._cleanings(cleanings)),
+        });
+      }
+      if (this.config.compact) {
+        const ready = this._readyRow();
+        if (!rows.length) rows.push(ready);
+        else if (!rows[0].sub && rows[0].tone !== "bad") rows[0].sub = ready.title;
+      }
+    }
+    if (!rows.length) return '';
+    return html`<div class="hints">${rows.map((row) => this._renderHint(row))}</div>`;
+  }
+
+  _readyRow() {
+    const battery = this._numState("battery", null);
+    const shaves = this._numState("remaining_shaves", null);
+    const low = battery !== null && battery <= 20;
+    let title = this._t("ready_plain");
+    if (shaves !== null) {
+      if (shaves < 1) title = this._t("ready_empty");
+      else if (shaves < 2) title = this._t("ready_shaves_one");
+      else title = this._t("ready_shaves").replace("{n}", this._number(shaves));
+    } else if (low) {
+      title = this._t("ready_empty");
+    }
+    const warn = low || (shaves !== null && shaves < 1);
+    return {
+      title, sub: this._lastShave(), entity: this._entities?.remaining_shaves ? "remaining_shaves" : "battery",
+      icon: warn ? "battery" : "check",
+      tone: warn ? "warn" : battery === null ? undefined : "good",
+    };
+  }
+
+  // When the last shave was, how long it took and, if recorded, its course.
+  // Without a record the shaver's own counters have to do; they lag behind.
+  _lastShaveData() {
+    const ended = new Date(this._stateVal("last_shave") ?? NaN);
+    if (isNaN(ended)) {
+      return {
+        days: this._numState("days_last_used", null), seconds: this._numState("shaving_time", 0), segments: [],
+      };
+    }
+    const midnight = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const { duration, segments } = this._entity("last_shave").attributes;
+    return {
+      // Rounded: a day with a clock change is not 24 hours long.
+      days: Math.max(0, Math.round((midnight(new Date()) - midnight(ended)) / 86400000)),
+      seconds: duration || 0,
+      segments: Array.isArray(segments) ? segments : [],
+    };
+  }
+
+  _when(days, prefix) {
+    if (days === null) return null;
+    if (days === 0) return this._t(`${prefix}_today`);
+    if (days === 1) return this._t(`${prefix}_yesterday`);
+    return this._t(`${prefix}_days`).replace("{n}", this._number(days));
+  }
+
+  // "Last used 3 days ago · 4:12", with whatever of it is known.
+  _lastShave() {
+    const { days, seconds } = this._lastShaveData();
+    const when = this._when(days, "last");
+    if (!when && !seconds) return null;
+    return [when || this._t("last_shave"), seconds ? formatTime(seconds) : null].filter(Boolean).join(" · ");
+  }
+
+  _renderHint({ icon, tone, title, sub, entity, dismiss }) {
     return html`
-      <div class="notification-banner">
-        ${active.map(n => html`
-          <div class="notification-item">
-            <svg viewBox="0 0 24 24"><path d="${ICONS.alert}"/></svg>
-            <span class="notification-text"
-                  @click="${() => this._fireMoreInfo(this._entities?.[n.key])}"
-            >${this._t("notif_" + n.key)}</span>
-            <span class="notification-clear"
-                  @click="${(e) => { e.stopPropagation(); this._clearNotification(n.key); }}">
-              <svg viewBox="0 0 24 24"><path d="${ICONS.close}"/></svg>
-            </span>
-          </div>
-        `)}
+      <div class="hint ${tone || ''}">
+        <button type="button" class="hint-main" @click="${() => this._fireMoreInfo(this._entities?.[entity])}">
+          <span class="hint-icon">${this._path(icon)}</span>
+          <span class="hint-text">
+            <span class="hint-title">${title}</span>
+            ${sub ? html`<span class="hint-sub">${sub}</span>` : ''}
+          </span>
+        </button>
+        ${dismiss ? html`
+          <button type="button" class="icon-btn" aria-label="${this._t("dismiss")}" @click="${dismiss}">
+            ${this._path("close")}
+          </button>` : ''}
       </div>
+    `;
+  }
+
+  // ---------- Not in use: the device and the last shave ----------
+  _showsDevice(view) {
+    return !this.config.compact && (view.mode === "idle" || view.mode === "locked");
+  }
+
+  _renderDevice(view) {
+    const battery = this._numState("battery", null);
+    const shaves = this._numState("remaining_shaves", null);
+    let text = { label: "device_battery", value: this._percent(battery) };
+    if (shaves !== null) {
+      const few = shaves < 2;
+      text = {
+        label: "device_lasts", value: shaves < 1 ? "< 1" : this._number(shaves),
+        unit: few ? "device_shave" : "device_shaves",
+      };
+    }
+    const tone = { ok: "good", warn: "warn", bad: "bad" }[level(battery ?? 0, 50, 20)];
+    return html`
+      <button type="button" class="device"
+              @click="${() => this._fireMoreInfo(this._entities?.[shaves === null ? "battery" : "remaining_shaves"])}">
+        <svg class="${tone}" viewBox="${DEVICE_VIEW}" aria-hidden="true">
+          ${deviceDrawing({
+            oneblade: this._isOneBlade, battery, locked: view.mode === "locked",
+            clean: this._stateVal("notification_clean_reminder") === "on",
+          })}
+        </svg>
+        <span>
+          <span class="sub">${this._t(text.label)}</span>
+          <span class="device-value">${text.value}</span>
+          ${text.unit ? html`<span class="device-unit">${this._t(text.unit)}</span>` : ''}
+        </span>
+      </button>
+    `;
+  }
+
+  _renderLastShave() {
+    const { days, seconds, segments } = this._lastShaveData();
+    const when = this._when(days, "when");
+    if (!when && !seconds) return '';
+    const total = segments.reduce((sum, [, s]) => sum + s, 0);
+    const known = segments.reduce((sum, [state, s]) => sum + (state === "unknown" ? 0 : s), 0);
+    const shares = Object.entries(COURSE).map(([state, look]) => ({
+      ...look, percent: Math.round((100 * segments.reduce((sum, [of, s]) => sum + (of === state ? s : 0), 0)) / known),
+    })).filter((share) => share.percent > 0);
+    return html`
+      <button type="button" class="last" @click="${() => this._fireMoreInfo(this._entities?.last_shave ?? this._entities?.shaving_time)}">
+        <span class="last-head">
+          <span class="hint-title">${this._t("last_shave")}${seconds ? ` · ${formatTime(seconds)}` : ''}</span>
+          <span class="sub">${when}</span>
+        </span>
+        ${total > 0 ? html`
+          <span class="course" aria-hidden="true">
+            ${segments.map(([state, s]) => html`<span class="${COURSE[state]?.tone || ''}" style="flex-grow:${s}"></span>`)}
+          </span>
+          <span class="shares">
+            ${shares.map((share) => html`
+              <span class="share ${share.tone}">${this._t((this._isOneBlade && share.speedLabel) || share.label)} ${this._percent(share.percent)}</span>`)}
+          </span>` : ''}
+      </button>
     `;
   }
 
@@ -455,392 +676,156 @@ export class PhilipsShaverCard extends LitElement {
     });
   }
 
-  // ---------- Chips row ----------
-  _renderChips() {
-    const bat = this._numState("battery", 0);
-    const bc = batteryColor(bat);
-    const head = this._numState("head_remaining", 0);
-    const hc = headColor(head);
-    const clean = this._numState("cleaning_cycles_remaining", 0);
-    const cc = cleaningColor(clean);
-    const activity = this._stateVal("activity", "off");
-
-    const bg = ringBgArc();
-
-    const tiles = [
-      { key: "battery", label: this._t("chip_battery"), value: `${bat}%`, frac: bat / 100, color: bc, icon: activity === "charging" ? ICONS.charge : ICONS.charges, entity: this._entities?.battery },
-      { key: "head", label: this._t("chip_head"), value: `${Math.round(head)}%`, frac: head / 100, color: hc, icon: ICONS.razor, entity: this._entities?.head_remaining },
-    ];
-    if (this._entities?.cleaning_cycles_remaining) {
-      tiles.push({ key: "cleaning", label: this._t("chip_clean"), value: clean.toFixed(0), frac: clean / 30, color: cc, icon: ICONS.droplet, entity: this._entities.cleaning_cycles_remaining });
-    }
-
+  // ---------- Connecting, before the first values ----------
+  _renderConnecting() {
     return html`
-      <div class="chips-row">
-        ${tiles.map(t => html`
-          <div class="chip" @click="${() => this._fireMoreInfo(t.entity)}">
-            <div class="chip-icon">
-              <svg class="chip-ring-svg" viewBox="0 0 36 36">
-                <path d="${bg}" fill="none" stroke="var(--ps-track)" stroke-width="${RING.SW}" stroke-linecap="round"/>
-                <path d="${ringArc(t.frac)}" fill="none" stroke="${t.color}" stroke-width="${RING.SW}" stroke-linecap="round"/>
-              </svg>
-              <svg class="chip-ring-icon" viewBox="0 0 24 24" fill="${t.color}">
-                <path d="${t.icon}"/>
-              </svg>
-            </div>
-            <span class="chip-label">${t.label}</span>
-            <span class="chip-value" style="color:${t.color}">${t.value}</span>
-          </div>
-        `)}
+      <div class="connecting">
+        <span class="connecting-ring"></span>
+        <span class="connecting-ring"></span>
+        <span class="connecting-ring"></span>
+        ${this._path("bluetooth")}
       </div>
     `;
   }
 
-  // ---------- Device type ----------
-  get _isOneBlade() {
-    return !!this._entities?.speed;
-  }
-
-  // ---------- Gauge ----------
-  _renderGauge(activity) {
-    if (activity === "initializing") return this._renderInitializing();
-    if (activity === "shaving") {
-      return this._isOneBlade ? this._renderSpeedGauge() : this._renderPressureGauge();
+  // ---------- Shaving ----------
+  _renderShaving(view) {
+    const time = formatTime(this._elapsed ?? this._numState("shaving_time", 0));
+    if (!view.coach) {
+      return html`
+        <div class="time-only">
+          ${view.attachment ? html`<div class="verdict">${this._t(`load_${view.attachment}`)}</div>` : ''}
+          <div class="time">${time}</div>
+        </div>`;
     }
-    if (activity === "cleaning") return this._renderCleaningGauge();
-    if (activity === "charging") return this._renderChargingBattery();
-    if (activity === "locked") return this._renderBatteryGauge("gauge_locked");
-    return this._renderBatteryGauge();
-  }
-
-  _renderInitializing() {
     return html`
-      <div class="init-wrap">
-        <div class="init-rings">
-          <div class="init-ring init-ring-1"></div>
-          <div class="init-ring init-ring-2"></div>
-          <div class="init-ring init-ring-3"></div>
-          <div class="init-bt">
-            <svg viewBox="0 0 24 24" fill="var(--primary-color, #3b82f6)">
-              <path d="${ICONS.bluetooth}"/>
-            </svg>
-          </div>
-        </div>
-        <div class="init-label">${this._t("gauge_initializing")}</div>
-      </div>
+      ${view.coach === "speed" ? this._renderSpeed(view, time) : this._renderPressure(view, time)}
+      ${view.coach === "pressure" && this._entities?.motion_type ? this._renderMotion() : html`<div class="spacer"></div>`}
     `;
   }
 
-  _renderPressureGauge() {
-    const { CX: cx, CY: cy, R: r, STROKE: st, PRESSURE_MAX: max } = GAUGE;
-    const pressure = this._numState("pressure", 0);
-    const pState = this._stateVal("pressure_state", "no_contact");
-    const elapsed = this._elapsed || this._numState("shaving_time", 0);
-    const tm = Math.floor(elapsed / 60);
-    const ts = elapsed % 60;
-    const timerStr = String(tm).padStart(2, "0") + ":" + String(ts).padStart(2, "0");
-
-    // The pressure reading can dip below zero; keep the needle on the dial.
-    const needleFrac = Math.max(0, Math.min(pressure / max, 0.99));
-    const nc = PRESSURE_COLORS[pState] || PRESSURE_COLORS.no_contact;
-
-    const { ZONE_BASE: base, ZONE_LOW: low, ZONE_HIGH: high } = GAUGE;
-
-    const separators = [base, low, high].map(f => {
-      const inner = fracToXY(f, r - 12);
-      const outer = fracToXY(f, r + 12);
-      return svg`<line x1="${inner.x}" y1="${inner.y}" x2="${outer.x}" y2="${outer.y}" class="zone-separator"/>`;
+  _renderPressure(view, time) {
+    // The limits belong to the mode the shaver is in.
+    const base = this._attr("shaving_mode", "pressure_base_value", PRESSURE_LIMITS.base);
+    const low = this._attr("shaving_mode", "pressure_limit_low", PRESSURE_LIMITS.low);
+    const high = this._attr("shaving_mode", "pressure_limit_high", PRESSURE_LIMITS.high);
+    const verdict = view.verdict || "no_contact";
+    return this._renderGauge({
+      value: this._numState("pressure", 0), max: high * PRESSURE_SCALE,
+      zones: [
+        { to: base, key: "no_contact", tone: "off" },
+        { to: low, key: "too_low", tone: "active" },
+        { to: high, key: "optimal", tone: "good" },
+        { to: high * PRESSURE_SCALE, key: "too_high", tone: "bad" },
+      ],
+      verdict, label: this._t(`pressure_${verdict}`), time, edges: ["gauge_low", "gauge_high"], entity: "pressure",
     });
+  }
 
-    const tip = fracToXY(needleFrac, r - 16);
+  _renderSpeed(view, time) {
+    const limit = this._attr("speed", "threshold_high", SPEED_LIMIT);
+    const verdict = view.verdict || "none";
+    return this._renderGauge({
+      value: this._numState("speed", 0), max: limit * SPEED_SCALE,
+      zones: [
+        { to: limit, key: "optimal", tone: "good" },
+        { to: limit * SPEED_SCALE, key: "too_fast", tone: "warn" },
+      ],
+      verdict, label: this._t(`speed_${verdict}`), time, edges: ["gauge_slow", "gauge_fast"], entity: "speed",
+    });
+  }
 
+  // A half circle of zones with a marker on it, the verdict and the time inside.
+  _renderGauge({ value, max, zones, verdict, label, time, edges, entity }) {
+    const [cx, cy, r] = [140, 134, 112];
+    const angle = (v) => 180 + 180 * Math.max(0, Math.min(1, v / max));
+    // The color follows the verdict, the position the reading.
+    const tone = zones.find((z) => z.key === verdict)?.tone || "off";
+    const mark = pointOn(cx, cy, r, angle(value));
+    let from = 0;
+    const arcs = zones.map((zone, i) => {
+      const start = angle(from) + (i ? 1.3 : 0);
+      const end = angle(zone.to) - (i < zones.length - 1 ? 1.3 : 0);
+      from = zone.to;
+      return svg`<path class="zone ${zone.tone} ${zone.key === verdict ? 'current' : ''}" d="${arcPath(cx, cy, r, start, Math.max(start, end))}"/>`;
+    });
     return html`
-      <div class="gauge-section">
-        <svg class="gauge-svg" width="${GAUGE_W}" height="186" viewBox="0 0 ${GAUGE_W} 186">
-          <!-- Track -->
-          <path d="${describeArc(0, 1)}" fill="none" stroke="var(--ps-track)" stroke-width="${st}" stroke-linecap="butt"/>
-          <!-- Zones -->
-          <path d="${describeArc(0, base)}" fill="none" stroke="var(--ps-track)" stroke-width="${st}" stroke-linecap="round" class="zone-arc"/>
-          <path d="${describeArc(base, low)}" fill="none" stroke="#42a5f5" stroke-width="${st}" class="zone-arc" opacity="0.5"/>
-          <path d="${describeArc(low, high)}" fill="none" stroke="#4caf50" stroke-width="${st}" class="zone-arc" opacity="0.65"/>
-          <path d="${describeArc(high, 1)}" fill="none" stroke="#ff9800" stroke-width="${st}" stroke-linecap="round" class="zone-arc" opacity="0.5"/>
-          <!-- Zone separators -->
-          ${separators}
-          <!-- Session timer -->
-          <text x="${cx}" y="${cy - 48}" text-anchor="middle" font-size="10" fill="var(--ps-text-dimmest)" font-family="inherit" letter-spacing="1.5">${this._t("gauge_session")}</text>
-          <text x="${cx}" y="${cy - 12}" text-anchor="middle" font-size="38" font-weight="700" fill="var(--primary-text-color, #fff)" font-family="'SF Mono','Menlo','Consolas',monospace" letter-spacing="1">${timerStr}</text>
-          <!-- Needle -->
-          <line x1="${cx}" y1="${cy + 10}" x2="${tip.x}" y2="${tip.y}" stroke="${nc}" stroke-width="6" class="needle-glow"/>
-          <line x1="${cx}" y1="${cy + 10}" x2="${tip.x}" y2="${tip.y}" stroke="${nc}" stroke-width="3" class="needle-line"/>
-          <!-- Hub -->
-          <circle cx="${cx}" cy="${cy + 10}" r="8" fill="var(--ps-card-bg)" stroke="var(--ps-border)" stroke-width="2"/>
-          <circle cx="${cx}" cy="${cy + 10}" r="4" fill="${nc}"/>
-          <!-- Edge labels -->
-          <text x="26" y="${cy + 28}" class="gauge-edge-label" text-anchor="start">${this._t("gauge_low")}</text>
-          <text x="${GAUGE_W - 26}" y="${cy + 28}" class="gauge-edge-label" text-anchor="end">${this._t("gauge_high")}</text>
+      <button type="button" class="gauge" @click="${() => this._fireMoreInfo(this._entities?.[entity])}">
+        <svg viewBox="0 0 280 148" aria-hidden="true">
+          ${arcs}
+          <circle class="mark-edge" cx="${mark.x}" cy="${mark.y}" r="13"/>
+          <circle class="mark ${tone}" cx="${mark.x}" cy="${mark.y}" r="8.5"/>
         </svg>
-        <div class="pressure-label" style="color:${nc}">${this._t("pressure_" + pState) || "\u2014"}</div>
-        <div class="pressure-value">${pressure > 0 ? pressure : "\u2014"}</div>
-      </div>
+        <span class="gauge-center">
+          <span class="verdict ${tone}">${label}</span>
+          <span class="time">${time}</span>
+        </span>
+        <span class="gauge-edges"><span>${this._t(edges[0])}</span><span>${this._t(edges[1])}</span></span>
+      </button>
     `;
   }
 
-  _renderSpeedGauge() {
-    const { CX: cx, CY: cy, R: r, STROKE: st, SPEED_MAX: max, SPEED_ZONE_OPTIMAL: zoneOpt } = GAUGE;
-    const speed = this._numState("speed", 0);
-    const sState = this._stateVal("speed_verdict", "none");
-    const elapsed = this._elapsed || this._numState("shaving_time", 0);
-    const tm = Math.floor(elapsed / 60);
-    const ts = elapsed % 60;
-    const timerStr = String(tm).padStart(2, "0") + ":" + String(ts).padStart(2, "0");
-
-    const needleFrac = Math.min(speed / max, 0.99);
-    const nc = SPEED_COLORS[sState] || SPEED_COLORS.none;
-
-    const separator = (() => {
-      const inner = fracToXY(zoneOpt, r - 12);
-      const outer = fracToXY(zoneOpt, r + 12);
-      return svg`<line x1="${inner.x}" y1="${inner.y}" x2="${outer.x}" y2="${outer.y}" class="zone-separator"/>`;
-    })();
-
-    const tip = fracToXY(needleFrac, r - 16);
-
-    return html`
-      <div class="gauge-section">
-        <svg class="gauge-svg" width="${GAUGE_W}" height="186" viewBox="0 0 ${GAUGE_W} 186">
-          <!-- Track -->
-          <path d="${describeArc(0, 1)}" fill="none" stroke="var(--ps-track)" stroke-width="${st}" stroke-linecap="butt"/>
-          <!-- Zones -->
-          <path d="${describeArc(0, zoneOpt)}" fill="none" stroke="#4caf50" stroke-width="${st}" stroke-linecap="round" class="zone-arc" opacity="0.65"/>
-          <path d="${describeArc(zoneOpt, 1)}" fill="none" stroke="#ff9800" stroke-width="${st}" stroke-linecap="round" class="zone-arc" opacity="0.5"/>
-          <!-- Zone separator -->
-          ${separator}
-          <!-- Session timer -->
-          <text x="${cx}" y="${cy - 48}" text-anchor="middle" font-size="10" fill="var(--ps-text-dimmest)" font-family="inherit" letter-spacing="1.5">${this._t("gauge_session")}</text>
-          <text x="${cx}" y="${cy - 12}" text-anchor="middle" font-size="38" font-weight="700" fill="var(--primary-text-color, #fff)" font-family="'SF Mono','Menlo','Consolas',monospace" letter-spacing="1">${timerStr}</text>
-          <!-- Needle -->
-          <line x1="${cx}" y1="${cy + 10}" x2="${tip.x}" y2="${tip.y}" stroke="${nc}" stroke-width="6" class="needle-glow"/>
-          <line x1="${cx}" y1="${cy + 10}" x2="${tip.x}" y2="${tip.y}" stroke="${nc}" stroke-width="3" class="needle-line"/>
-          <!-- Hub -->
-          <circle cx="${cx}" cy="${cy + 10}" r="8" fill="var(--ps-card-bg)" stroke="var(--ps-border)" stroke-width="2"/>
-          <circle cx="${cx}" cy="${cy + 10}" r="4" fill="${nc}"/>
-          <!-- Edge labels -->
-          <text x="26" y="${cy + 28}" class="gauge-edge-label" text-anchor="start">${this._t("gauge_slow")}</text>
-          <text x="${GAUGE_W - 26}" y="${cy + 28}" class="gauge-edge-label" text-anchor="end">${this._t("gauge_fast")}</text>
-        </svg>
-        <div class="pressure-label" style="color:${nc}">${this._t("speed_" + sState) || "\u2014"}</div>
-        <div class="pressure-value">${speed > 0 ? speed : "\u2014"}</div>
-      </div>
-    `;
+  _renderMotion() {
+    const motion = this._stateVal("motion_type", "no_motion");
+    const look = {
+      small_circle: { icon: "circle_motion", tone: "good" },
+      large_stroke: { icon: "stroke_motion", tone: "warn" },
+    }[motion] || { icon: "hand" };
+    return html`<div class="hints">${this._renderHint({
+      ...look, title: this._t(`motion_${motion}`), sub: this._t(`motion_${motion}_sub`), entity: "motion_type",
+    })}</div>`;
   }
 
-  _renderBatteryGauge(statusKey = "gauge_standby") {
-    const { CX: cx, CY: cy, STROKE: st } = GAUGE;
-    const bat = this._numState("battery", 0);
-    const bc = batteryColor(bat);
-
-    return html`
-      <div class="gauge-section">
-        <svg class="gauge-svg" width="${GAUGE_W}" height="180" viewBox="0 0 ${GAUGE_W} 180">
-          <path d="${describeArc(0, 1)}" fill="none" stroke="var(--ps-track)" stroke-width="${st}" stroke-linecap="round"/>
-          <path d="${describeArc(0, bat / 100)}" fill="none" stroke="${bc}" stroke-width="${st}" stroke-linecap="round"/>
-          <text x="${cx}" y="${cy - 20}" text-anchor="middle" font-size="52" font-weight="700" fill="var(--primary-text-color, #fff)" font-family="inherit" letter-spacing="-2">${bat}%</text>
-          <text x="${cx}" y="${cy + 8}" text-anchor="middle" font-size="13" fill="var(--ps-text-dim)" font-family="inherit">${this._t("gauge_battery")}</text>
-        </svg>
-        <div class="gauge-status" style="color:var(--ps-text-dimmest)">${this._t(statusKey)}</div>
-      </div>
-    `;
-  }
-
-  _renderChargingBattery() {
-    const bat = this._numState("battery", 0);
-    const fillW = Math.round((bat / 100) * 174);
-
+  // ---------- Charging ----------
+  _renderCharging(view) {
+    const battery = this._numState("battery", 0);
+    const shaves = this._numState("remaining_shaves", null);
     const bubbles = [
       { size: 3, top: 20, left: 15, dur: 2.5, delay: 0 },
       { size: 5, top: 45, left: 30, dur: 3, delay: 0.8 },
       { size: 2, top: 65, left: 50, dur: 2.2, delay: 1.5 },
       { size: 4, top: 35, left: 10, dur: 3.5, delay: 2 },
-      { size: 3, top: 55, left: 40, dur: 2.8, delay: 0.4 },
     ];
-
+    let sub = this._t(view.state);
+    if (shaves >= 2) sub = this._t("ready_shaves").replace("{n}", this._number(shaves));
+    else if (shaves >= 1) sub = this._t("ready_shaves_one");
     return html`
-      <div class="battery-wrap">
-        <div class="battery-container">
-          <div class="battery-cap"></div>
-          <div class="battery-body">
-            <div class="battery-liquid" style="width:${fillW}px">
-              <div class="battery-wave-surface">
-                <div class="battery-wave-inner">
-                  <svg viewBox="0 0 14 200" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" style="width:14px;height:100%">
-                    <path d="M7,0 Q0,12.5 7,25 Q14,37.5 7,50 Q0,62.5 7,75 Q14,87.5 7,100 Q0,112.5 7,125 Q14,137.5 7,150 Q0,162.5 7,175 Q14,187.5 7,200 L14,200 L14,0 Z" fill="#4caf50" opacity="0.75"/>
-                  </svg>
-                </div>
-              </div>
-              <div class="battery-bubbles">
-                ${bubbles.map(b => html`
-                  <div class="bubble" style="width:${b.size}px;height:${b.size}px;top:${b.top}%;left:${b.left}%;animation-duration:${b.dur}s;animation-delay:${b.delay}s"></div>
-                `)}
-              </div>
-            </div>
-            <div class="battery-bolt">
-              <svg viewBox="0 0 24 24" fill="#4caf50">
-                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" opacity="0.8"/>
-              </svg>
-            </div>
-          </div>
-        </div>
-        <div class="battery-pct">${bat}%</div>
-        <div class="battery-sub">
-          <span class="charge-dot"></span>
-          <span class="charge-dot"></span>
-          <span class="charge-dot"></span>
-          <span style="margin-left:2px">${this._t("gauge_charging")}</span>
-        </div>
-      </div>
-    `;
-  }
-
-  _renderCleaningGauge() {
-    const progress = this._numState("cleaning_progress", 0);
-    const frac = Math.max(0, Math.min(1, progress / 100));
-
-    const cx = 80, cy = 80, r = 66, sw = 10;
-    const START = 135, range = 270;
-
-    const cleanRingArc = (f) => {
-      const startRad = (START * Math.PI) / 180;
-      const endRad = ((START + range * f) * Math.PI) / 180;
-      const x1 = cx + r * Math.cos(startRad), y1 = cy + r * Math.sin(startRad);
-      const x2 = cx + r * Math.cos(endRad), y2 = cy + r * Math.sin(endRad);
-      const large = (range * f > 180) ? 1 : 0;
-      return `M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`;
-    };
-
-    const droplets = [
-      { size: 6, angle: 160, dur: 2, delay: 0 },
-      { size: 8, angle: 220, dur: 2.5, delay: 0.5 },
-      { size: 5, angle: 300, dur: 1.8, delay: 1.2 },
-      { size: 7, angle: 370, dur: 2.2, delay: 1.8 },
-      { size: 6, angle: 250, dur: 2.8, delay: 0.8 },
-    ];
-
-    return html`
-      <div class="cleaning-wrap">
-        <div class="cleaning-gauge-ring">
-          <svg class="cleaning-ring-svg" viewBox="0 0 160 160">
-            <path d="${cleanRingArc(1)}" fill="none" stroke="var(--ps-track)" stroke-width="${sw}" stroke-linecap="round"/>
-            <path d="${cleanRingArc(frac)}" fill="none" stroke="#42a5f5" stroke-width="${sw}" stroke-linecap="round" class="cleaning-arc-fill"/>
-          </svg>
-          <div class="cleaning-center">
-            <div class="cleaning-pct">${Math.round(progress)}%</div>
-            <div class="cleaning-label">${this._t("gauge_cleaning")}</div>
-          </div>
-          <div class="cleaning-droplets">
-            ${droplets.map(d => {
-              const rad = (d.angle * Math.PI) / 180;
-              const dx = cx + (r + 16) * Math.cos(rad);
-              const dy = cy + (r + 16) * Math.sin(rad);
-              return html`<div class="droplet" style="width:${d.size}px;height:${d.size}px;left:${dx - d.size/2}px;top:${dy - d.size/2}px;animation-duration:${d.dur}s;animation-delay:${d.delay}s"></div>`;
-            })}
-          </div>
-        </div>
-        <div class="cleaning-status">
-          <div class="clean-spinner"></div>
-          ${this._t("gauge_in_progress")}
-        </div>
-      </div>
-    `;
-  }
-
-  // ---------- Stats ----------
-  _renderStats(activity) {
-    if (activity === "shaving") return this._renderShaveStats();
-
-    let rows;
-    if (activity === "charging") {
-      rows = html`
-        ${this._statRow("charges", this._t("stat_charge_cycles"), this._numState("amount_of_charges", 0))}
-        ${this._statRow("clock", this._t("stat_last_session"), formatSession(this._numState("shaving_time", 0)))}
-        ${this._statRow("counter", this._t("stat_total_uses"), this._numState("amount_of_operational_turns", 0))}
-        ${this._statRow("clock", this._t("stat_total_time"), formatAge(this._numState("total_age", 0)))}
-      `;
-    } else if (activity === "cleaning") {
-      const remaining = this._numState("cleaning_cycles_remaining", 0);
-      rows = html`
-        ${this._statRow("droplet", this._t("stat_cycles_remaining"), remaining.toFixed(1))}
-        ${this._statRow("clock", this._t("stat_last_session"), formatSession(this._numState("shaving_time", 0)))}
-        ${this._statRow("counter", this._t("stat_total_uses"), this._numState("amount_of_operational_turns", 0))}
-      `;
-    } else {
-      const daysUsed = this._numState("days_last_used", null);
-      let daysText;
-      if (daysUsed === null) daysText = "\u2014";
-      else if (daysUsed === 0) daysText = this._t("time_today");
-      else if (daysUsed === 1) daysText = this._t("time_yesterday");
-      else daysText = this._t("time_days_ago").replace("{n}", daysUsed);
-
-      rows = html`
-        ${this._statRow("clock", this._t("stat_last_session"), formatSession(this._numState("shaving_time", 0)))}
-        ${this._statRow("calendar", this._t("stat_last_used"), daysText)}
-        ${this._statRow("clock", this._t("stat_total_time"), formatAge(this._numState("total_age", 0)))}
-        ${this._statRow("counter", this._t("stat_total_uses"), this._numState("amount_of_operational_turns", 0))}
-      `;
-    }
-
-    return html`<div class="stats">${rows}</div>`;
-  }
-
-  _renderShaveStats() {
-    const rpm = this._numState("motor_rpm", 0);
-    const ma = this._numState("motor_current", 0);
-
-    if (this._isOneBlade) {
-      return html`
-        <div class="shave-stats">
-          <div class="shave-stat-tile">
-            <div class="shave-stat-val">${ma}</div>
-            <div class="shave-stat-label">${this._t("shave_ma")}</div>
-          </div>
-          <div class="shave-stat-tile">
-            <div class="shave-stat-val">${this._numState("speed", 0)}</div>
-            <div class="shave-stat-label">${this._t("shave_speed")}</div>
-          </div>
-        </div>
-      `;
-    }
-
-    const motion = this._stateVal("motion_type", "no_motion");
-    const motionText = motion === "no_motion" ? "\u2014" : this._t("motion_" + motion);
-    return html`
-      <div class="shave-stats">
-        <div class="shave-stat-tile">
-          <div class="shave-stat-val">${rpm}</div>
-          <div class="shave-stat-label">${this._t("shave_rpm")}</div>
-        </div>
-        <div class="shave-stat-tile">
-          <div class="shave-stat-val">${ma}</div>
-          <div class="shave-stat-label">${this._t("shave_ma")}</div>
-        </div>
-        <div class="shave-stat-tile">
-          <div class="shave-stat-val">${motionText}</div>
-          <div class="shave-stat-label">${this._t("shave_motion")}</div>
-        </div>
-      </div>
-    `;
-  }
-
-  _statRow(icon, label, value, unit) {
-    return html`
-      <div class="stat-row">
-        <span class="stat-label">
-          <svg class="stat-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-            <path d="${ICONS[icon] || ''}"/>
-          </svg>
-          ${label}
+      <button type="button" class="charging ${view.full || battery >= 100 ? 'full' : ''}"
+              @click="${() => this._fireMoreInfo(this._entities?.battery)}">
+        <span class="cell" aria-hidden="true">
+          <span class="cell-body">
+            <span class="cell-fill" style="width:${battery}%">
+              <span class="wave"><svg viewBox="0 0 14 200" preserveAspectRatio="none">
+                <path d="M7,0 Q0,12.5 7,25 Q14,37.5 7,50 Q0,62.5 7,75 Q14,87.5 7,100 Q0,112.5 7,125 Q14,137.5 7,150 Q0,162.5 7,175 Q14,187.5 7,200 L0,200 L0,0 Z"/>
+              </svg></span>
+              ${bubbles.map(b => html`<span class="bubble" style="width:${b.size}px;height:${b.size}px;top:${b.top}%;left:${b.left}%;animation-duration:${b.dur}s;animation-delay:${b.delay}s"></span>`)}
+            </span>
+            <span class="bolt">${this._path("bolt")}</span>
+          </span>
+          <span class="cell-cap"></span>
         </span>
-        <span class="stat-value">${value}${unit ? html`<span class="stat-unit">${unit}</span>` : ''}</span>
-      </div>
+        <span class="big">${this._percent(battery)}</span>
+        <span class="sub">${sub}</span>
+      </button>
+    `;
+  }
+
+  // ---------- Cleaning ----------
+  _renderCleaning() {
+    const progress = Math.max(0, Math.min(100, this._numState("cleaning_progress", 0)));
+    const ring = (f) => arcPath(88, 88, 78, 135, 135 + 270 * f);
+    return html`
+      <button type="button" class="cleaning" @click="${() => this._fireMoreInfo(this._entities?.cleaning_progress)}">
+        <svg viewBox="0 0 176 160" aria-hidden="true">
+          <path class="ring" d="${ring(1)}"/>
+          ${progress > 0 ? svg`<path class="ring done" d="${ring(progress / 100)}"/>` : ''}
+        </svg>
+        <span class="cleaning-center">
+          ${this._path("droplet")}
+          <span class="big">${this._percent(progress)}</span>
+          <span class="sub">${this._t("cleaning_label")}</span>
+        </span>
+      </button>
     `;
   }
 
@@ -861,6 +846,11 @@ export class PhilipsShaverCard extends LitElement {
           name: "show_model",
           selector: { boolean: {} },
           default: true,
+        },
+        {
+          name: "compact",
+          selector: { boolean: {} },
+          default: false,
         },
         {
           name: "device_id",

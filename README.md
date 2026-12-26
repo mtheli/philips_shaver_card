@@ -10,19 +10,21 @@ Custom Lovelace card for the [Philips Shaver](https://github.com/mtheli/philips_
 >
 > This repository remains the home of the card's source code and issue tracker, but there will be no further standalone releases. Card updates ship with integration releases.
 
-<a href="./screenshots/shaving.png"><img src="./screenshots/shaving.png" alt="Shaving mode" width="500"></a>
+<a href="./screenshots/standby.png"><img src="./screenshots/standby.png" alt="Card while the shaver is not in use" width="500"></a>
 
 ## Features
 
-- **Pressure gauge** with animated needle during shaving (blue/green/orange zones)
-- **Battery gauge** with animated charging visualization
-- **Cleaning ring gauge** with droplet animation during cleaning cycles
-- **Shaver head** remaining bar
-- **OneBlade support** with speed gauge and adapted stats
-- **Notification banner** — active warnings (motor blocked, head replacement, etc.) shown as dismissible alerts with per-notification clearing
-- **Connecting animation** — animated Bluetooth icon while the integration is initializing
-- **Context-dependent stats**: motor RPM & current during shaving, session history in standby, charge info while charging
-- **Clickable elements** — tap header, battery, or head bar to open the entity's more-info dialog
+- **Your shaver at a glance** — a drawing whose display fills with the battery level, and how many shaves the battery is good for
+- **Last shave** — when it was, how long it took, and how the pressure (OneBlade: speed) went, as a colored band. The band needs the "Last Shave" sensor of the integration
+- **Compact view** as an option, without the drawing
+- **Pressure gauge** while shaving, with the limits of the selected shaving mode, and a hint on your motion
+- **Shaving mode** as a chip while shaving — tap it to change the mode
+- **OneBlade support** with a speed gauge
+- **Battery, shaver head and cleanings left** always in view; they change color when they run low
+- **Charging and cleaning** with their progress
+- **Hints** — what the shaver reports (cleaning due, head replacement, motor blocked, …), each one dismissible, plus a cleaning cartridge that is almost empty and an active travel lock
+- **Connection badges** on the icon for the shaver and the ESP32 bridge
+- **Clickable elements** — tap a chip, hint or gauge to open the entity's more-info dialog
 - **Multi-language support** — English and German, auto-detected from your Home Assistant language setting
 
 The card automatically switches between modes based on the shaver's activity state:
@@ -34,6 +36,10 @@ The card automatically switches between modes based on the shaver's activity sta
 | Connecting | Warning | Too Much Pressure | Dark Theme |
 | :---: | :---: | :---: | :---: |
 | <a href="./screenshots/connecting.png"><img src="./screenshots/connecting.png" alt="Connecting" width="199"></a> | <a href="./screenshots/warning.png"><img src="./screenshots/warning.png" alt="Warning" width="199"></a> | <a href="./screenshots/pressure_high.png"><img src="./screenshots/pressure_high.png" alt="Pressure too high" width="199"></a> | <a href="./screenshots/dark.png"><img src="./screenshots/dark.png" alt="Dark theme" width="199"></a> |
+
+| OneBlade | Compact |
+| :---: | :---: |
+| <a href="./screenshots/oneblade.png"><img src="./screenshots/oneblade.png" alt="OneBlade" width="270"></a> | <a href="./screenshots/compact.png"><img src="./screenshots/compact.png" alt="Compact view" width="270"></a> |
 
 ## Community
 
@@ -55,6 +61,7 @@ type: custom:philips-shaver-card
 device_id: <your-device-id>
 title: My Shaver   # optional, defaults to the device's name
 show_model: true   # optional, show model number as subtitle (default: true)
+compact: false     # optional, hide the drawing of the device (default: false)
 ```
 
 ## Supported Languages
