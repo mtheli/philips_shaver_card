@@ -24,6 +24,7 @@ const TRANSLATION_KEY_MAP = {
   motion_type: "motion_type",
   cleaning_progress: "cleaning_progress",
   cleaning_cycles_remaining: "cleaning_cycles_remaining",
+  cartridge_reset: "cartridge_reset",
   charging_status: "charging_status",
   remaining_shaves: "remaining_shaves",
   esp_bridge_alive: "esp_bridge_alive",
@@ -319,7 +320,7 @@ export class PhilipsShaverCard extends LitElement {
 
   // The number of cleanings left. Never rounded up: 1.8 is not 2 cleanings.
   _cleanings(value) {
-    return value < 10 ? this._number(Math.floor(value * 10) / 10, 1) : this._number(Math.floor(value));
+    return value < 10 ? this._number(Math.floor(value * 10) / 10, 1) : this._number(Math.round(value));
   }
 
   // Attributes of an entity, also while its state is unknown.
@@ -505,7 +506,7 @@ export class PhilipsShaverCard extends LitElement {
     );
     const rows = active.map((n) => ({
       icon: n.icon, tone: n.tone, title: this._t("notif_" + n.key), entity: n.key,
-      dismiss: () => this._clearNotification(n.key),
+      actions: [{ icon: "close", label: "dismiss", run: () => this._clearNotification(n.key) }],
     }));
 
     if (view.mode === "locked") {
@@ -514,10 +515,7 @@ export class PhilipsShaverCard extends LitElement {
     if (view.mode === "idle") {
       const cleanings = this._numState("cleaning_cycles_remaining", null);
       if (cleanings !== null && cleanings < CARTRIDGE_LOW) {
-        rows.push({
-          icon: "droplet", tone: "warn", title: this._t("cartridge_low"), entity: "cleaning_cycles_remaining",
-          sub: this._t("cartridge_left").replace("{n}", this._cleanings(cleanings)),
-        });
+        rows.push(this._cartridgeRow(cleanings));
       }
       if (this.config.compact) {
         const ready = this._readyRow();
@@ -527,6 +525,40 @@ export class PhilipsShaverCard extends LitElement {
     }
     if (!rows.length) return '';
     return html`<div class="hints">${rows.map((row) => this._renderHint(row))}</div>`;
+  }
+
+  // The old count cannot be brought back, so the row asks before the reset.
+  _cartridgeRow(cleanings) {
+    const row = { icon: "droplet", tone: "warn", entity: "cleaning_cycles_remaining" };
+    const button = this._entity("cartridge_reset");
+    const canReset = button && button.state !== "unavailable";
+    if (canReset && this._confirmCartridge) {
+      return {
+        ...row, title: this._t("cartridge_confirm"), sub: this._t("cartridge_confirm_sub"),
+        actions: [
+          { icon: "check", label: "cartridge_reset", run: () => this._resetCartridge() },
+          { icon: "close", label: "cancel", run: () => this._askCartridge(false) },
+        ],
+      };
+    }
+    return {
+      ...row, title: this._t(cleanings < 1 ? "cartridge_empty" : "cartridge_low"),
+      sub: this._t("cartridge_left").replace("{n}", this._cleanings(cleanings)),
+      actions: canReset ? [{ icon: "circle_motion", label: "cartridge_reset", run: () => this._askCartridge(true) }] : [],
+    };
+  }
+
+  // An unanswered question goes away by itself, for cards on a wall display.
+  _askCartridge(ask) {
+    clearTimeout(this._confirmTimer);
+    if (ask) this._confirmTimer = setTimeout(() => this._askCartridge(false), 15000);
+    this._confirmCartridge = ask;
+    this.requestUpdate();
+  }
+
+  _resetCartridge() {
+    this._askCartridge(false);
+    this._hass.callService("button", "press", { entity_id: this._entities.cartridge_reset });
   }
 
   _readyRow() {
@@ -583,7 +615,7 @@ export class PhilipsShaverCard extends LitElement {
     return [when || this._t("last_shave"), seconds ? formatTime(seconds) : null].filter(Boolean).join(" · ");
   }
 
-  _renderHint({ icon, tone, title, sub, entity, dismiss }) {
+  _renderHint({ icon, tone, title, sub, entity, actions = [] }) {
     return html`
       <div class="hint ${tone || ''}">
         <button type="button" class="hint-main" @click="${() => this._fireMoreInfo(this._entities?.[entity])}">
@@ -593,10 +625,10 @@ export class PhilipsShaverCard extends LitElement {
             ${sub ? html`<span class="hint-sub">${sub}</span>` : ''}
           </span>
         </button>
-        ${dismiss ? html`
-          <button type="button" class="icon-btn" aria-label="${this._t("dismiss")}" @click="${dismiss}">
-            ${this._path("close")}
-          </button>` : ''}
+        ${actions.map((action) => html`
+          <button type="button" class="icon-btn" title="${this._t(action.label)}" aria-label="${this._t(action.label)}" @click="${action.run}">
+            ${this._path(action.icon)}
+          </button>`)}
       </div>
     `;
   }

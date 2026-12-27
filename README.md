@@ -22,7 +22,8 @@ Custom Lovelace card for the [Philips Shaver](https://github.com/mtheli/philips_
 - **OneBlade support** with a speed gauge
 - **Battery, shaver head and cleanings left** always in view; they change color when they run low
 - **Charging and cleaning** with their progress
-- **Hints** — what the shaver reports (cleaning due, head replacement, motor blocked, …), each one dismissible, plus a cleaning cartridge that is almost empty and an active travel lock
+- **Hints** — what the shaver reports (cleaning due, head replacement, motor blocked, …), each one dismissible, plus an active travel lock
+- **Cleaning cartridge** — a hint when it is almost empty, with a button to reset the count once you have put in a new one
 - **Connection badges** on the icon for the shaver and the ESP32 bridge
 - **Clickable elements** — tap a chip, hint or gauge to open the entity's more-info dialog
 - **Multi-language support** — English and German, auto-detected from your Home Assistant language setting
@@ -40,6 +41,10 @@ The card automatically switches between modes based on the shaver's activity sta
 | OneBlade | Compact |
 | :---: | :---: |
 | <a href="./screenshots/oneblade.png"><img src="./screenshots/oneblade.png" alt="OneBlade" width="270"></a> | <a href="./screenshots/compact.png"><img src="./screenshots/compact.png" alt="Compact view" width="270"></a> |
+
+| Cartridge almost empty | After tapping the arrow |
+| :---: | :---: |
+| <a href="./screenshots/cartridge.png"><img src="./screenshots/cartridge.png" alt="Hint that the cleaning cartridge is almost empty, with an arrow to reset the counter" width="270"></a> | <a href="./screenshots/cartridge_confirm.png"><img src="./screenshots/cartridge_confirm.png" alt="The card asks whether the cartridge was replaced" width="270"></a> |
 
 ## Community
 
