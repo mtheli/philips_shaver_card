@@ -90,6 +90,8 @@ svg { display: block; fill: currentColor; }
 .header-text { flex: 1; min-width: 0; border-radius: var(--ps-radius); }
 .header-model { font-weight: var(--ha-font-weight-normal, 400); color: var(--secondary-text-color); }
 .badge {
+    --ps-behind: var(--ha-card-background, var(--card-background-color, #fff));
+    --ps-link: var(--ps-primary);
     position: absolute;
     top: -3px;
     inset-inline-end: -6px;
@@ -99,12 +101,13 @@ svg { display: block; fill: currentColor; }
     align-items: center;
     justify-content: center;
     border-radius: 8px;
-    background: var(--ps-primary);
-    color: var(--white-color, #fff);
-    transition: background-color 280ms ease-in-out;
+    background: color-mix(in srgb, var(--ps-link) 18%, var(--ps-behind));
+    color: var(--ps-link);
+    box-shadow: 0 0 0 1.5px var(--ps-behind);
+    transition: color 280ms ease-in-out, background-color 280ms ease-in-out;
 }
 .badge.bridge { top: auto; bottom: -3px; }
-.badge.off { background: var(--ps-off); }
+.badge.off { --ps-link: var(--ps-off); }
 .badge svg { width: 12px; height: 12px; }
 .icon-btn {
     flex: none;

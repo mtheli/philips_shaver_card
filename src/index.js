@@ -1,6 +1,7 @@
 import { PhilipsShaverCard, CARD_VERSION } from "./philips_shaver_card.js";
 import { CARD_ORIGIN } from "./version.js";
 import { t } from "./translations.js";
+import { configEntryIds } from "./devices.js";
 
 const TAG = "philips-shaver-card";
 const BANNER_ID = "philips-shaver-card-outdated-banner";
@@ -68,13 +69,13 @@ if (winner) {
       const entity = hass.entities?.[entityId];
       if (!entity || entity.platform !== "philips_shaver") return null;
       const devices = hass.devices || {};
-      const entryIds = devices[entity.device_id]?.config_entries || [];
+      const entryIds = configEntryIds(devices[entity.device_id]);
       const main = Object.values(hass.entities).find(
         (e) =>
           e.platform === "philips_shaver" &&
           e.translation_key === "battery" &&
           (e.device_id === entity.device_id ||
-            (devices[e.device_id]?.config_entries || []).some((ce) =>
+            configEntryIds(devices[e.device_id]).some((ce) =>
               entryIds.includes(ce),
             )),
       );

@@ -7,6 +7,7 @@ import { LitElement, html, css, unsafeCSS, svg } from 'lit';
 import styles from 'bundle-text:./philips_shaver_card.css';
 import { t } from './translations.js';
 import { DEVICE_VIEW, deviceDrawing } from './device.js';
+import { configEntryIds } from "./devices.js";
 
 export { CARD_VERSION } from "./version.js";
 
@@ -116,8 +117,10 @@ const ICONS = {
   circle_motion: 'M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z',
   stroke_motion: 'M7 8 3 12l4 4v-3h10v3l4-4-4-4v3H7z',
   hand: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8 11h8v2H8z',
-  bluetooth: 'M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z',
-  lan_connect: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+  bluetooth: 'M14.88,16.29L13,18.17V14.41M13,5.83L14.88,7.71L13,9.58M17.71,7.71L12,2H11V9.58L6.41,5L5,6.41L10.59,12L5,17.58L6.41,19L11,14.41V22H12L17.71,16.29L13.41,12L17.71,7.71Z',
+  bluetooth_off: 'M13,5.83L14.88,7.71L13.28,9.31L14.69,10.72L17.71,7.7L12,2H11V7.03L13,9.03M5.41,4L4,5.41L10.59,12L5,17.59L6.41,19L11,14.41V22H12L16.29,17.71L18.59,20L20,18.59M13,18.17V14.41L14.88,16.29',
+  bridge: 'M15,20A1,1 0 0,0 14,19H13V17H17A2,2 0 0,0 19,15V5A2,2 0 0,0 17,3H7A2,2 0 0,0 5,5V15A2,2 0 0,0 7,17H11V19H10A1,1 0 0,0 9,20H2V22H9A1,1 0 0,0 10,23H14A1,1 0 0,0 15,22H22V20H15M7,15V5H17V15H7Z',
+  bridge_off: 'M1.04,5.27L5,9.23V15A2,2 0 0,0 7,17H11V19H10A1,1 0 0,0 9,20H2V22H9A1,1 0 0,0 10,23H14A1,1 0 0,0 15,22H17.77L19.77,24L21.04,22.72L2.32,4L1.04,5.27M7,11.23L10.77,15H7V11.23M15,20A1,1 0 0,0 14,19H13V17.23L15.77,20H15M22,20V21.14L20.86,20H22M7,6.14L5.14,4.28C5.43,3.53 6.16,3 7,3H17A2,2 0 0,1 19,5V15C19,15.85 18.47,16.57 17.72,16.86L15.86,15H17V5H7V6.14Z',
   bolt: 'M13 2 3 14h9l-1 8 10-12h-9z',
   shaver: 'M7.5 1h9A4.5 4.5 0 0 1 21 5.5a5.5 5.5 0 0 1-5.5 5.5h-7A5.5 5.5 0 0 1 3 5.5 4.5 4.5 0 0 1 7.5 1zM7.8 3.4a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM16.2 3.4a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM12 5.6a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM8.5 12.5h7l-.6 8a2.5 2.5 0 0 1-2.5 2.5h-.8a2.5 2.5 0 0 1-2.5-2.5z',
   oneblade: 'M6 2h12v2h-1.5l-1 3.5h-7L7.5 4H6zM9.3 8.5h5.4l1 5.5-1 7a2 2 0 0 1-2 1.7h-1.4a2 2 0 0 1-2-1.7l-1-7z',
@@ -204,10 +207,10 @@ export class PhilipsShaverCard extends LitElement {
     const deviceIds = new Set([deviceId]);
     const mainDevice = devices[deviceId];
     if (mainDevice) {
-      const configEntries = mainDevice.config_entries || [];
+      const configEntries = configEntryIds(mainDevice);
       for (const [id, dev] of Object.entries(devices)) {
         if (id === deviceId) continue;
-        const devEntries = dev.config_entries || [];
+        const devEntries = configEntryIds(dev);
         if (configEntries.some((ce) => devEntries.includes(ce))) {
           deviceIds.add(id);
         }
@@ -414,7 +417,7 @@ export class PhilipsShaverCard extends LitElement {
           <span class="header-icon ${view.tone || ''}">
             ${this._path(this._isOneBlade ? "oneblade" : "shaver")}
             ${this._renderBadge("shaver_ble_connected", "bluetooth", "link")}
-            ${this._renderBadge("esp_bridge_alive", "lan_connect", "bridge")}
+            ${this._renderBadge("esp_bridge_alive", "bridge", "bridge")}
           </span>
           <button type="button" class="header-text" @click="${openActivity}">
             <span class="header-name">${name}${showModel ? html` <span class="header-model">${model}</span>` : ''}</span>
@@ -432,6 +435,7 @@ export class PhilipsShaverCard extends LitElement {
   }
 
   // The link to the shaver at the top of the icon, the ESP32 bridge below it.
+  // Off has a crossed-out shape, so the state does not rest on the color alone.
   _renderBadge(key, icon, label) {
     const entity = this._entity(key);
     if (!entity) return '';
@@ -440,7 +444,7 @@ export class PhilipsShaverCard extends LitElement {
     return html`
       <button type="button" class="badge ${label} ${on ? '' : 'off'}" title="${text}" aria-label="${text}"
               @click="${() => this._fireMoreInfo(this._entities[key])}">
-        ${this._path(icon)}
+        ${this._path(on ? icon : `${icon}_off`)}
       </button>`;
   }
 
@@ -701,7 +705,7 @@ export class PhilipsShaverCard extends LitElement {
     this._dismissed.add(key);
     this.requestUpdate();
     const device = this._hass.devices?.[this.config.device_id];
-    const entryId = device?.config_entries?.[0];
+    const entryId = configEntryIds(device)[0];
     this._hass.callService("philips_shaver", "acknowledge_notification", {
       notification: key,
       ...(entryId ? { entry_id: entryId } : {}),
