@@ -8,6 +8,7 @@ import styles from 'bundle-text:./philips_shaver_card.css';
 import { t } from './translations.js';
 import { DEVICE_VIEW, deviceDrawing } from './device.js';
 import { configEntryIds } from "./devices.js";
+import { formatNumber } from "./locale.js";
 
 export { CARD_VERSION } from "./version.js";
 
@@ -313,8 +314,7 @@ export class PhilipsShaverCard extends LitElement {
   }
 
   _number(value, digits = 0) {
-    const lang = this._hass?.locale?.language || this._hass?.language || "en";
-    return new Intl.NumberFormat(lang, { maximumFractionDigits: digits }).format(value);
+    return formatNumber(this._hass, value, digits);
   }
 
   _percent(value) {
